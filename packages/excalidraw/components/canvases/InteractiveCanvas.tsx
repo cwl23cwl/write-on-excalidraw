@@ -70,8 +70,65 @@ type InteractiveCanvasProps = {
   >;
 };
 
+let __warnedInteractiveCanvasCap = false;
+let __warnedInteractiveCanvasNonCanonical = false;
+const PAGE_WIDTH = 1200;
+const PAGE_HEIGHT = 2200;
+const MAX_ATTR_WIDTH = 16384;
+const MAX_ATTR_HEIGHT = 32768;
+
 const InteractiveCanvas = (props: InteractiveCanvasProps) => {
   const isComponentMounted = useRef(false);
+
+  // Ensure backing-store sizes track fixed page size and DPR; never touch CSS size here
+  useEffect(() => {
+    const canvasEl: HTMLCanvasElement | null =
+      props.canvas ||
+      (props.containerRef?.current?.querySelector(
+        ".excalidraw__canvas.interactive",
+      ) as HTMLCanvasElement | null);
+
+    if (!canvasEl) return;
+
+    const logicalW = PAGE_WIDTH;
+    const logicalH = PAGE_HEIGHT;
+    if (
+      (props.appState.width !== undefined && props.appState.width !== PAGE_WIDTH) ||
+      (props.appState.height !== undefined && props.appState.height !== PAGE_HEIGHT)
+    ) {
+      if (!__warnedInteractiveCanvasNonCanonical && (typeof window !== "undefined")) {
+        __warnedInteractiveCanvasNonCanonical = true;
+        // eslint-disable-next-line no-console
+        console.warn(
+          "InteractiveCanvas: appState.width/height differ from page constants (1200x2200); using fixed constants to avoid layout inflation.",
+        );
+      }
+    }
+
+    const applySize = () => {
+      const dpr = Math.max(1, Math.min(window.devicePixelRatio || 1, 3));
+      let physicalW = Math.round(logicalW * dpr);
+      let physicalH = Math.round(logicalH * dpr);
+      if (physicalW > MAX_ATTR_WIDTH || physicalH > MAX_ATTR_HEIGHT) {
+        if (!__warnedInteractiveCanvasCap && (typeof window !== "undefined")) {
+          __warnedInteractiveCanvasCap = true;
+          // eslint-disable-next-line no-console
+          console.warn(
+            `InteractiveCanvas: backing-store size capped (requested ${physicalW}x${physicalH}, caps ${MAX_ATTR_WIDTH}x${MAX_ATTR_HEIGHT}).`,
+          );
+        }
+        physicalW = Math.min(physicalW, MAX_ATTR_WIDTH);
+        physicalH = Math.min(physicalH, MAX_ATTR_HEIGHT);
+      }
+      if (canvasEl.width !== physicalW) canvasEl.width = physicalW;
+      if (canvasEl.height !== physicalH) canvasEl.height = physicalH;
+    };
+
+    applySize();
+    const onResize = () => applySize();
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [props.canvas, props.scale, props.containerRef]);
 
   useEffect(() => {
     if (!isComponentMounted.current) {
@@ -157,14 +214,11 @@ const InteractiveCanvas = (props: InteractiveCanvasProps) => {
     <canvas
       className="excalidraw__canvas interactive"
       style={{
-        width: props.appState.width,
-        height: props.appState.height,
+        // CSS size must stay fixed to the page wrapper via external CSS; do not set numeric px values here
         cursor: props.appState.viewModeEnabled
           ? CURSOR_TYPE.GRAB
           : CURSOR_TYPE.AUTO,
       }}
-      width={props.appState.width * props.scale}
-      height={props.appState.height * props.scale}
       ref={props.handleCanvasRef}
       onContextMenu={props.onContextMenu}
       onPointerMove={props.onPointerMove}
